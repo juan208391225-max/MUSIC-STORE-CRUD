@@ -1,0 +1,72 @@
+{
+    "001": {
+        "category": "piano",
+        "name": "61-key piano",
+        "price": 4000000,
+        "quantity": 6,
+        "brand": "yamaha"
+    },
+    "002": {
+        "category": "piano",
+        "name": "76-key piano",
+        "price": 5000000,
+        "quantity": 6,
+        "brand": "yamaha"
+    },
+    "003": {
+        "category": "piano",
+        "name": "88-key piano",
+        "price": 7500000,
+        "quantity": 6,
+        "brand": "yamaha"
+    },
+    "004": {
+        "category": "piano",
+        "name": "61-key piano",
+        "price": 2000000,
+        "quantity": 6,
+        "brand": "casio"
+    },
+    "005": {
+        "category": "piano",
+        "name": "76-key piano",
+        "price": 2500000,
+        "quantity": 6,
+        "brand": "casio"
+    },
+    "006": {
+        "category": "piano",
+        "name": "88-key piano",
+        "price": 3750000,
+        "quantity": 6,
+        "brand": "casio"
+    },
+    "007": {
+        "category": "guitar",
+        "name": "acoustic guitar",
+        "price": 4000000,
+        "quantity": 6,
+        "brand": "fender"
+    },
+    "008": {
+        "category": "guitar",
+        "name": "electric guitar",
+        "price": 5000000,
+        "quantity": 6,
+        "brand": "fender"
+    },
+    "009": {
+        "category": "guitar",
+        "name": "acoustic guitar",
+        "price": 2000000,
+        "quantity": 6,
+        "brand": "yamaha"
+    },
+    "010": {
+        "category": "guitar",
+        "name": "electric guitar",
+        "price": 2500000,
+        "quantity": 6,
+        "brand": "yamaha"
+    }
+}
