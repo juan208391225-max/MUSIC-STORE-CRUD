@@ -1,12 +1,26 @@
 #THIS IS A BASIC AND EASY CRUD ABOUT A MUSIC INSTRUMENT STORE INVENTORY SYSTEM
-
 import json
 import os
 from datetime import datetime
 
-MIN_STOCK = 5
+try:
+    import mysql.connector
+    from mysql.connector import Error as MySQLError
+except ImportError:
+    mysql = None
+    MySQLError = Exception
+
+MIN_STOCK = 52
 PRODUCTS_FILE = "products.json"
 SALES_FILE = "sales_history.json"
+
+DB_CONFIG = {
+    "host": os.getenv("DB_HOST", "localhost"),
+    "port": int(os.getenv("DB_PORT", "3306")),
+    "user": os.getenv("DB_USER", "root"),
+    "password": os.getenv("DB_PASSWORD", ""),
+    "database": os.getenv("DB_NAME", "music_store_db"),
+}
 
 DEFAULT_PRODUCTS = {
     "001": {
@@ -83,41 +97,259 @@ DEFAULT_PRODUCTS = {
 
 products = {}
 sales_history = []
+storage_mode = "json"
 
 
-# JSON persistence helpers
-def save_products():
+# --- JSON Persistence Helpers ---
+def save_products_json():
     with open(PRODUCTS_FILE, "w", encoding="utf-8") as file:
         json.dump(products, file, indent=4, ensure_ascii=False)
 
 
-def save_sales():
+def save_sales_json():
     with open(SALES_FILE, "w", encoding="utf-8") as file:
         json.dump(sales_history, file, indent=4, ensure_ascii=False)
 
 
-def load_data():
+def load_json_data():
     global products, sales_history
 
     if os.path.exists(PRODUCTS_FILE):
         with open(PRODUCTS_FILE, "r", encoding="utf-8") as file:
             products = json.load(file)
     else:
-        products = DEFAULT_PRODUCTS.copy()
-        save_products()
+        products = {k: v.copy() for k, v in DEFAULT_PRODUCTS.items()}
+        save_products_json()
 
     if os.path.exists(SALES_FILE):
         with open(SALES_FILE, "r", encoding="utf-8") as file:
             sales_history = json.load(file)
     else:
         sales_history = []
-        save_sales()
+        save_sales_json()
 
 
-# Menu
+# --- MySQL Persistence Helpers ---
+def get_mysql_connection(include_db=True):
+    if mysql is None:
+        raise RuntimeError(
+            "mysql-connector-python is not installed. Run: pip install mysql-connector-python"
+        )
+    params = {
+        "host": DB_CONFIG["host"],
+        "port": DB_CONFIG["port"],
+        "user": DB_CONFIG["user"],
+        "password": DB_CONFIG["password"],
+    }
+    if include_db:
+        params["database"] = DB_CONFIG["database"]
+    return mysql.connector.connect(**params)
+
+
+def init_mysql_schema():
+    conn = get_mysql_connection(include_db=False)
+    try:
+        cursor = conn.cursor()
+        db_name = DB_CONFIG["database"]
+        cursor.execute(f"CREATE DATABASE IF NOT EXISTS `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
+        conn.commit()
+    finally:
+        conn.close()
+
+    conn = get_mysql_connection(include_db=True)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS products (
+                code VARCHAR(20) PRIMARY KEY,
+                category VARCHAR(60) NOT NULL,
+                name VARCHAR(120) NOT NULL,
+                brand VARCHAR(60) NOT NULL,
+                price DECIMAL(12, 2) NOT NULL,
+                quantity INT NOT NULL
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS sales_history (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                sale_date VARCHAR(20) NOT NULL,
+                product_code VARCHAR(20) NOT NULL,
+                product_name VARCHAR(120) NOT NULL,
+                quantity INT NOT NULL,
+                total DECIMAL(12, 2) NOT NULL
+            )
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def load_mysql_data():
+    global products, sales_history
+    init_mysql_schema()
+
+    conn = get_mysql_connection(include_db=True)
+    try:
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT COUNT(*) AS total FROM products")
+        count = cursor.fetchone()["total"]
+
+        if count == 0:
+            insert_sql = """
+                INSERT INTO products (code, category, name, brand, price, quantity)
+                VALUES (%s, %s, %s, %s, %s, %s)
+            """
+            rows = [
+                (
+                    code,
+                    item["category"],
+                    item["name"],
+                    item["brand"],
+                    item["price"],
+                    item["quantity"],
+                )
+                for code, item in DEFAULT_PRODUCTS.items()
+            ]
+            cursor.executemany(insert_sql, rows)
+            conn.commit()
+
+        cursor.execute("SELECT code, category, name, brand, price, quantity FROM products ORDER BY code")
+        loaded_products = {}
+        for row in cursor.fetchall():
+            loaded_products[row["code"]] = {
+                "category": row["category"],
+                "name": row["name"],
+                "brand": row["brand"],
+                "price": float(row["price"]),
+                "quantity": int(row["quantity"]),
+            }
+        products = loaded_products
+
+        cursor.execute(
+            "SELECT sale_date, product_code, product_name, quantity, total FROM sales_history ORDER BY id ASC"
+        )
+        sales_history = [
+            {
+                "date": row["sale_date"],
+                "code": row["product_code"],
+                "name": row["product_name"],
+                "quantity": int(row["quantity"]),
+                "total": float(row["total"]),
+            }
+            for row in cursor.fetchall()
+        ]
+    finally:
+        conn.close()
+
+
+def db_upsert_product(code, product):
+    conn = get_mysql_connection(include_db=True)
+    try:
+        cursor = conn.cursor()
+        sql = """
+            INSERT INTO products (code, category, name, brand, price, quantity)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                category = VALUES(category),
+                name = VALUES(name),
+                brand = VALUES(brand),
+                price = VALUES(price),
+                quantity = VALUES(quantity)
+        """
+        cursor.execute(
+            sql,
+            (
+                code,
+                product["category"],
+                product["name"],
+                product["brand"],
+                product["price"],
+                product["quantity"],
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def db_delete_product(code):
+    conn = get_mysql_connection(include_db=True)
+    try:
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM products WHERE code = %s", (code,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def db_record_sale(sale, updated_quantity):
+    conn = get_mysql_connection(include_db=True)
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE products SET quantity = %s WHERE code = %s",
+            (updated_quantity, sale["code"]),
+        )
+        cursor.execute(
+            """
+            INSERT INTO sales_history (sale_date, product_code, product_name, quantity, total)
+            VALUES (%s, %s, %s, %s, %s)
+            """,
+            (sale["date"], sale["code"], sale["name"], sale["quantity"], sale["total"]),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# --- Unified Persistence Actions ---
+def persist_product_change(code, deleted=False):
+    if storage_mode == "json":
+        save_products_json()
+    elif storage_mode == "mysql":
+        if deleted:
+            db_delete_product(code)
+        else:
+            db_upsert_product(code, products[code])
+
+
+def persist_sale(sale):
+    if storage_mode == "json":
+        save_products_json()
+        save_sales_json()
+    elif storage_mode == "mysql":
+        db_record_sale(sale, products[sale["code"]]["quantity"])
+
+
+def choose_storage_backend():
+    global storage_mode
+    env_mode = os.getenv("STORAGE_BACKEND", "").strip().lower()
+    if env_mode in ("json", "mysql"):
+        storage_mode = env_mode
+    else:
+        print("\nSelect storage backend:")
+        print("1. JSON files (products.json / sales_history.json)")
+        print("2. MySQL database")
+        selection = input("Choice [1/2, default 1]: ").strip()
+        storage_mode = "mysql" if selection == "2" else "json"
+
+    if storage_mode == "mysql":
+        try:
+            load_mysql_data()
+            print(f"Connected to MySQL database '{DB_CONFIG['database']}'.")
+        except (MySQLError, RuntimeError) as exc:
+            print(f"\nWARNING: Could not connect to MySQL ({exc}).")
+            print("Falling back to JSON storage so you can keep working.")
+            storage_mode = "json"
+            load_json_data()
+    else:
+        load_json_data()
+
+
+# --- Menu & Business Logic ---
 def show_menu():
     print(
-        "\n---------- MAIN MENU -----------\n"
+        f"\n---------- MAIN MENU (Storage: {storage_mode.upper()}) -----------\n"
         "1. Add a product\n"
         "2. Product details\n"
         "3. List all products\n"
@@ -132,7 +364,6 @@ def show_menu():
     )
 
 
-# Helper function for sales summary reports
 def calculate_sales_summary_by_product():
     summary_by_product = {}
     for sale in sales_history:
@@ -188,7 +419,7 @@ def add_product():
         "price": price,
         "quantity": quantity,
     }
-    save_products()
+    persist_product_change(code)
     print(f"Product with code {code} added successfully.")
 
 
@@ -287,7 +518,7 @@ def update_product():
     products[code]["price"] = new_price
     products[code]["quantity"] = new_quantity
 
-    save_products()
+    persist_product_change(code)
     print(f"Product {code} - {products[code]['name']} updated successfully.")
 
 
@@ -302,7 +533,7 @@ def delete_product():
     confirm = input(f"Are you sure you want to delete {products[code]['name']}? (y/n): ").strip().lower()
     if confirm == "y":
         deleted = products.pop(code)
-        save_products()
+        persist_product_change(code, deleted=True)
         print(f"Product {code} - {deleted['name']} removed from inventory.")
     else:
         print("Operation cancelled.")
@@ -337,15 +568,15 @@ def record_sale():
         if products[code]["quantity"] <= MIN_STOCK:
             print("*** ALERT: This product now has LOW STOCK ***")
 
-        sales_history.append({
+        sale = {
             "date": datetime.now().strftime("%d/%m/%Y"),
             "code": code,
             "name": products[code]["name"],
             "quantity": quantity,
             "total": sale_total,
-        })
-        save_products()
-        save_sales()
+        }
+        sales_history.append(sale)
+        persist_sale(sale)
 
 
 # OPTION #7: View total sales
@@ -443,7 +674,7 @@ def view_best_seller():
 
 # MAIN PROGRAM
 def main():
-    load_data()
+    choose_storage_backend()
     os.system("cls" if os.name == "nt" else "clear")
     choice = ""
 
@@ -479,4 +710,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
