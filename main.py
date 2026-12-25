@@ -10,7 +10,7 @@ except ImportError:
     mysql = None
     MySQLError = Exception
 
-MIN_STOCK = 52
+MIN_STOCK = 5
 PRODUCTS_FILE = "products.json"
 SALES_FILE = "sales_history.json"
 

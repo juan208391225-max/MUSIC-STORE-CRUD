@@ -68,5 +68,12 @@
         "price": 2500000,
         "quantity": 6,
         "brand": "yamaha"
+    },
+    "011": {
+        "name": "flute",
+        "category": "flute",
+        "brand": "yamaha",
+        "price": 5000000.0,
+        "quantity": 2
     }
 }
